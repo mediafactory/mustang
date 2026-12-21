@@ -1,0 +1,45 @@
+{
+  "repository": "ZUGFeRD/mustangproject",
+  "branch": "master",
+  "commit": "125f8b7f10d000bef845363378cbaa79d3df15b2",
+  "commit_date": "2026-12-18T13:38:00Z",
+  "mustang_version": "2.27.1-SNAPSHOT",
+  "status": "ported",
+  "pending_java_changes": [],
+  "artifacts": {
+    "validator/src/main/resources/schema": "src/mustang_validator/resources/schema",
+    "validator/src/main/resources/xslt": "src/mustang_validator/resources/xslt",
+    "validator/src/test/resources": "tests/resources"
+  },
+  "watched_java_dirs": [
+    "validator/src/main/java/org/mustangproject/validator"
+  ],
+  "java_to_python": {
+    "validator/src/main/java/org/mustangproject/validator/EPart.java": "src/mustang_validator/model.py",
+    "validator/src/main/java/org/mustangproject/validator/ESeverity.java": "src/mustang_validator/model.py",
+    "validator/src/main/java/org/mustangproject/validator/IrrecoverableValidationError.java": "src/mustang_validator/model.py",
+    "validator/src/main/java/org/mustangproject/validator/ValidationResultItem.java": "src/mustang_validator/model.py",
+    "validator/src/main/java/org/mustangproject/validator/ValidationContext.java": "src/mustang_validator/context.py",
+    "validator/src/main/java/org/mustangproject/validator/Validator.java": "src/mustang_validator/validator.py",
+    "validator/src/main/java/org/mustangproject/validator/XMLValidator.java": "src/mustang_validator/xml_validator.py, src/mustang_validator/schematron.py",
+    "validator/src/main/java/org/mustangproject/validator/PDFValidator.java": "src/mustang_validator/pdf_validator.py",
+    "validator/src/main/java/org/mustangproject/validator/ZUGFeRDValidator.java": "src/mustang_validator/zugferd_validator.py",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/LineCalculator.java": "src/mustang_validator/arithmetic.py (LineCalculator)",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/TransactionCalculator.java": "src/mustang_validator/arithmetic.py (TransactionCalculator)",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/VATAmount.java": "src/mustang_validator/arithmetic.py (VATAmount)",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/ZUGFeRDInvoiceImporter.java": "src/mustang_validator/arithmetic.py (parse_invoice, check_payable_total), src/mustang_validator/pdf_validator.py (extract_pdf_content)",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/ZUGFeRDImporter.java": "src/mustang_validator/pdf_validator.py (extract_pdf_content)",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/IZUGFeRDExportableItem.java": "src/mustang_validator/arithmetic.py (Item.is_calculation_relevant)",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/IZUGFeRDExportableProduct.java": "src/mustang_validator/arithmetic.py (Product.get_tax_category_code)",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/IAbsoluteValueProvider.java": "src/mustang_validator/arithmetic.py (_ValueProvider)",
+    "library/src/main/java/org/mustangproject/Item.java": "src/mustang_validator/arithmetic.py (parse_item)",
+    "library/src/main/java/org/mustangproject/Charge.java": "src/mustang_validator/arithmetic.py (AllowanceCharge)",
+    "library/src/main/java/org/mustangproject/Allowance.java": "src/mustang_validator/arithmetic.py (AllowanceCharge)",
+    "library/src/main/java/org/mustangproject/Product.java": "src/mustang_validator/arithmetic.py (Product)",
+    "library/src/main/java/org/mustangproject/XMLTools.java": "src/mustang_validator/xmltools.py, src/mustang_validator/validator.py (get_schema)",
+    "library/src/main/java/org/mustangproject/util/NodeMap.java": "src/mustang_validator/arithmetic.py (NodeMap)",
+    "library/src/main/java/org/mustangproject/util/BigDecimalUtils.java": "src/mustang_validator/arithmetic.py",
+    "library/src/main/java/org/mustangproject/util/ByteArraySearcher.java": "src/mustang_validator/pdf_validator.py (signatures)",
+    "Mustang-CLI/src/main/java/org/mustangproject/commandline/Main.java": "src/mustang_validator/cli.py (validate options)"
+  }
+}

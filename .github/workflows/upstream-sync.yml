@@ -1,0 +1,51 @@
+name: upstream-sync
+
+# Weekly check for changes in ZUGFeRD/mustangproject. If there are any, the validation
+# artefacts and test files are updated and a pull request with the sync report and the
+# Java diff to port is opened.
+#
+# Requires the repository setting "Allow GitHub Actions to create and approve pull requests"
+# (Settings -> Actions -> General -> Workflow permissions).
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sync
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/sync_upstream.py
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet && [ -z "$(git status --porcelain)" ]; then
+            echo "No upstream changes."
+            exit 0
+          fi
+          commit=$(python -c "import json; print(json.load(open('upstream/upstream.json'))['commit'][:7])")
+          branch="upstream-sync/$commit"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "Branch $branch exists already."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add -A
+          git commit -m "Sync with mustangproject $commit"
+          git push origin "$branch"
+          gh pr create --title "Sync with mustangproject $commit" --body-file upstream/SYNC_REPORT.md

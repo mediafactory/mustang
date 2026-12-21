@@ -1,0 +1,468 @@
+package org.mustangproject.ZUGFeRD;
+
+import static java.math.BigDecimal.ZERO;
+import static org.mustangproject.util.StringUtils.isNotBlank;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+/***
+ * The Transactioncalculator e.g. adds the line totals and applies VAT on whole
+ * invoices
+ *
+ * @see LineCalculator
+ */
+public class TransactionCalculator implements IAbsoluteValueProvider {
+	protected IExportableTransaction trans;
+
+	/***
+	 *
+	 * @param trans the invoice (or IExportableTransaction) to be calculated
+	 */
+	public TransactionCalculator(IExportableTransaction trans) {
+		this.trans = trans;
+	}
+
+	/***
+	 * if something had already been paid in advance, this will get it from the
+	 * transaction
+	 *
+	 * @return prepaid amount
+	 */
+	protected BigDecimal getTotalPrepaid() {
+		if (trans.getTotalPrepaidAmount() == null) {
+			return BigDecimal.ZERO;
+		} else {
+			return trans.getTotalPrepaidAmount().setScale(2, RoundingMode.HALF_UP);
+		}
+	}
+
+	/***
+	 * the invoice total with VAT, allowances and
+	 * charges, WITHOUT considering prepaid amount
+	 *
+	 * @return the invoice total including taxes
+	 */
+	public BigDecimal getGrandTotal() {
+
+		BigDecimal basis = getTaxBasis();
+		return getVATAmountList().stream().map(VATAmount::getCalculated)
+			.map(p -> p.setScale(2, RoundingMode.HALF_UP)).reduce(BigDecimal.ZERO, BigDecimal::add).add(basis);
+	}
+
+	/***
+	 * returns total of charges for this tax rate
+	 *
+	 * @param percent a specific rate, or null for any rate
+	 * @return the total amount
+	 */
+	protected BigDecimal getChargesForPercent(BigDecimal percent) {
+		IZUGFeRDAllowanceCharge[] charges = trans.getZFCharges();
+		BigDecimal rv = sumAllowanceCharge(percent, charges);
+		IZUGFeRDLogisticsServiceCharge[] logisticsCharges = trans.getZFLogisticsServiceCharges();
+		rv = rv.add(sumAllowanceCharge(percent, logisticsCharges));
+		return rv;
+	}
+
+
+	/**
+	 * Returns information about every tax that is involved in the current transaction,
+	 * one entry per VAT category code and rate (BG-23).
+	 *
+	 * @return transaction taxes.
+	 */
+	public Set<VATAmount> getTaxDetails() {
+		return getVATAmountList().stream()
+			.map(vatAmount ->
+				new VATAmount(
+					vatAmount.getBasis(),
+					vatAmount.getCalculated(),
+					vatAmount.getCategoryCode()
+				).setApplicablePercent(vatAmount.getApplicablePercent())
+			)
+			.collect(Collectors.toSet());
+	}
+
+	/***
+	 * the amount of a document level allowance or charge (BT-92, BT-99) as it is written to the XML, i.e. rounded to
+	 * two decimals. Totals and the VAT breakdown have to add up these rounded amounts (BR-CO-11, BR-CO-12, BR-S-08),
+	 * otherwise e.g. a percentage allowance of 22.475 is written as 22.48 but subtracted as 22.475.
+	 *
+	 * @param allowanceCharge the document level allowance or charge
+	 * @return the amount, rounded to two decimals
+	 */
+	private BigDecimal getRoundedTotalAmount(IZUGFeRDAllowanceCharge allowanceCharge) {
+		return allowanceCharge.getTotalAmount(this).setScale(2, RoundingMode.HALF_UP);
+	}
+
+	private BigDecimal sumAllowanceCharge(BigDecimal percent, IZUGFeRDAllowanceCharge[] charges) {
+		BigDecimal res = BigDecimal.ZERO;
+		if (charges != null) {
+			for (IZUGFeRDAllowanceCharge currentCharge : charges) {
+				if (percent == null || currentCharge.getTaxRateApplicablePercent().compareTo(percent) == 0) {
+					res = res.add(getRoundedTotalAmount(currentCharge));
+				}
+			}
+		}
+		return res;
+	}
+
+	private static BigDecimal sumAllowanceCharge(BigDecimal percent, IZUGFeRDLogisticsServiceCharge[] charges) {
+		BigDecimal res = BigDecimal.ZERO;
+		if (charges != null) {
+			for (IZUGFeRDLogisticsServiceCharge currentCharge : charges) {
+				if (percent == null || currentCharge.getTaxRateApplicablePercent().compareTo(percent) == 0) {
+					res = res.add(currentCharge.getAppliedAmount());
+				}
+			}
+		}
+		return res;
+	}
+
+	/***
+	 * returns a (potentially concatenated) string of charge reasons, or "Charges"
+	 * if none are defined
+	 *
+	 * @param percent a specific rate, or null for any rate
+	 * @return the space separated String
+	 */
+	protected String getChargeReasonForPercent(BigDecimal percent) {
+		IZUGFeRDAllowanceCharge[] charges = trans.getZFCharges();
+		String res = getAllowanceChargeReasonForPercent(percent, charges);
+		if ("".equals(res)) {
+			res = "Charges";
+		}
+		return res;
+	}
+
+	private static String getAllowanceChargeReasonForPercent(BigDecimal percent, IZUGFeRDAllowanceCharge[] charges) {
+		if (charges == null) {
+			return "";
+		}
+		return Arrays.stream(charges)
+			.filter(currentCharge -> percent == null || currentCharge.getTaxRateApplicablePercent().compareTo(percent) == 0)
+			.map(IZUGFeRDAllowanceCharge::getReason)
+			.filter(Objects::nonNull)
+			.collect(Collectors.joining(" "));
+	}
+
+	/***
+	 * returns a (potentially concatenated) string of allowance reasons, or
+	 * "Allowances", if none are defined
+	 *
+	 * @param percent a specific rate, or null for any rate
+	 * @return the space separated String
+	 */
+	protected String getAllowanceReasonForPercent(BigDecimal percent) {
+		IZUGFeRDAllowanceCharge[] allowances = trans.getZFAllowances();
+		String res = getAllowanceChargeReasonForPercent(percent, allowances);
+		if ("".equals(res)) {
+			res = "Allowances";
+		}
+		return res;
+	}
+
+	/***
+	 * returns total of allowances for this tax rate
+	 *
+	 * @param percent a specific rate, or null for any rate
+	 * @return the total amount
+	 */
+	protected BigDecimal getAllowancesForPercent(BigDecimal percent) {
+		IZUGFeRDAllowanceCharge[] allowances = trans.getZFAllowances();
+		return sumAllowanceCharge(percent, allowances);
+	}
+
+	/***
+	 * returns the total net value of all items, without document level
+	 * charges/allowances. For sub invoice lines only DETAIL lines are summed,
+	 * GROUP and INFORMATION lines are ignored.
+	 *
+	 * @return item sum
+	 */
+	protected BigDecimal getTotal() {
+		BigDecimal dec = Stream.of(trans.getZFItems())
+			.filter(IZUGFeRDExportableItem::isCalculationRelevant)
+			.map(LineCalculator::new)
+			.map(LineCalculator::getItemTotalNetAmount).reduce(ZERO, BigDecimal::add);
+		return dec;
+	}
+
+	/***
+	 * returns the total net value of the invoice, including charges/allowances on
+	 * document level
+	 *
+	 * @return item sum +- charges/allowances
+	 */
+	public BigDecimal getTaxBasis() {
+		return getTotal().add(getChargesForPercent(null).setScale(2, RoundingMode.HALF_UP))
+			.subtract(getAllowancesForPercent(null).setScale(2, RoundingMode.HALF_UP))
+			.setScale(2, RoundingMode.HALF_UP);
+	}
+
+	/**
+	 * which taxes have been used with which amounts in this transaction, empty for
+	 * no taxes, or e.g. 19:190 and 7:14 if 1000 Eur were applicable to 19% VAT
+	 * (=190 EUR VAT) and 200 EUR were applicable to 7% (=14 EUR VAT) 190 Eur
+	 *
+	 * @return which taxes have been used with which amounts in this invoice
+	 */
+	protected HashMap<BigDecimal, VATAmount> getVATPercentAmountMap() {
+		HashMap<BigDecimal, VATAmount> hm = new HashMap<>();
+		final String vatDueDateTypeCode = trans.getVATDueDateTypeCode();
+
+		for (IZUGFeRDExportableItem currentItem : trans.getZFItems()) {
+			// skip GROUP and INFORMATION lines for sub invoice lines
+			if (!currentItem.isCalculationRelevant()) {
+				continue;
+			}
+			BigDecimal percent = null;
+			if (currentItem.getProduct() != null) {
+				percent = currentItem.getProduct().getVATPercent();
+			}
+			if (percent != null) {
+				LineCalculator lc = currentItem.getCalculation();
+				VATAmount itemVATAmount = new VATAmount(lc.getItemTotalNetAmount(), lc.getItemTotalVATAmount(),
+					currentItem.getProduct().getTaxCategoryCode(), vatDueDateTypeCode);
+				String reasonText = currentItem.getProduct().getTaxExemptionReason();
+				if (reasonText != null) {
+					itemVATAmount.setVatExemptionReasonText(reasonText);
+				}
+				String reasonCode = currentItem.getProduct().getTaxExemptionReasonCode();
+				if (reasonCode != null) {
+					itemVATAmount.setVatExemptionReasonCode(reasonCode);
+				}
+				VATAmount current = hm.get(percent.stripTrailingZeros());
+				if (current == null) {
+					hm.put(percent.stripTrailingZeros(), itemVATAmount);
+				} else {
+					hm.put(percent.stripTrailingZeros(), current.add(itemVATAmount));
+				}
+			}
+		}
+
+		IZUGFeRDAllowanceCharge[] charges = trans.getZFCharges();
+		if (charges != null) {
+			for (IZUGFeRDAllowanceCharge currentCharge : charges) {
+				BigDecimal taxPercent = currentCharge.getTaxRateApplicablePercent();
+				if (taxPercent != null) {
+					VATAmount theAmount = hm.get(taxPercent.stripTrailingZeros());
+					if (theAmount == null) {
+						theAmount = new VATAmount(BigDecimal.ZERO, BigDecimal.ZERO,
+							currentCharge.getTaxCategoryCode() != null ? currentCharge.getTaxCategoryCode() : "S",
+							vatDueDateTypeCode);
+					}
+					theAmount.setBasis(theAmount.getBasis().add(getRoundedTotalAmount(currentCharge)));
+					BigDecimal factor = taxPercent.divide(new BigDecimal(100));
+					theAmount.setCalculated(theAmount.getBasis().multiply(factor));
+					hm.put(taxPercent.stripTrailingZeros(), theAmount);
+				}
+			}
+		}
+		IZUGFeRDAllowanceCharge[] allowances = trans.getZFAllowances();
+		if (allowances != null) {
+			for (IZUGFeRDAllowanceCharge currentAllowance : allowances) {
+				BigDecimal taxPercent = currentAllowance.getTaxRateApplicablePercent();
+				if (taxPercent != null) {
+					VATAmount theAmount = hm.get(taxPercent.stripTrailingZeros());
+					if (theAmount == null) {
+						theAmount = new VATAmount(BigDecimal.ZERO, BigDecimal.ZERO,
+							currentAllowance.getTaxCategoryCode() != null ? currentAllowance.getTaxCategoryCode() : "S",
+							vatDueDateTypeCode);
+					}
+					theAmount.setBasis(theAmount.getBasis().subtract(getRoundedTotalAmount(currentAllowance)));
+					BigDecimal factor = taxPercent.divide(new BigDecimal(100));
+					theAmount.setCalculated(theAmount.getBasis().multiply(factor));
+
+					hm.put(taxPercent.stripTrailingZeros(), theAmount);
+				}
+			}
+		}
+		IZUGFeRDLogisticsServiceCharge[] logisticCharges = trans.getZFLogisticsServiceCharges();
+		if (logisticCharges != null) {
+			for (IZUGFeRDLogisticsServiceCharge currentCharge : logisticCharges) {
+				BigDecimal taxPercent = currentCharge.getTaxRateApplicablePercent();
+				if (taxPercent != null) {
+					VATAmount theAmount = hm.get(taxPercent.stripTrailingZeros());
+					if (theAmount == null) {
+						theAmount = new VATAmount(BigDecimal.ZERO, BigDecimal.ZERO,
+							currentCharge.getTaxCategoryCode() != null ? currentCharge.getTaxCategoryCode() : "S",
+							vatDueDateTypeCode);
+					}
+					theAmount.setBasis(theAmount.getBasis().add(currentCharge.getAppliedAmount()));
+					BigDecimal factor = taxPercent.divide(new BigDecimal(100));
+					theAmount.setCalculated(theAmount.getBasis().multiply(factor));
+					hm.put(taxPercent.stripTrailingZeros(), theAmount);
+				}
+			}
+		}
+
+		return hm;
+	}
+
+	protected List<VATAmount> getVATAmountList() {
+		final List<VATAmount> vatAmounts = new ArrayList<>();
+		final String vatDueDateTypeCode = this.trans.getVATDueDateTypeCode();
+		for (final IZUGFeRDExportableItem currentItem : this.trans.getZFItems()) {
+			// skip GROUP and INFORMATION lines for sub invoice lines
+			if (!currentItem.isCalculationRelevant()) {
+				continue;
+			}
+			BigDecimal percent = null;
+			if (currentItem.getProduct() != null) {
+				percent = currentItem.getProduct().getVATPercent();
+			}
+			if (percent == null) {
+				percent = ZERO;
+			}
+			final LineCalculator lc = currentItem.getCalculation();
+			final VATAmount itemVATAmount = new VATAmount(lc.getItemTotalNetAmount(), lc.getItemTotalVATAmount(), currentItem.getProduct().getTaxCategoryCode(), vatDueDateTypeCode, percent);
+			final String reasonText = currentItem.getProduct().getTaxExemptionReason();
+			if (reasonText != null) {
+				itemVATAmount.setVatExemptionReasonText(reasonText);
+			}
+			final String reasonCode = currentItem.getProduct().getTaxExemptionReasonCode();
+			if (reasonCode != null) {
+				itemVATAmount.setVatExemptionReasonCode(reasonCode);
+			}
+			final Optional<VATAmount> currentVatAmount = TransactionCalculator.getCurrentVatAmount(vatAmounts, currentItem.getProduct().getTaxCategoryCode(), percent);
+			if (currentVatAmount.isEmpty()) {
+				vatAmounts.add(itemVATAmount);
+			} else {
+				TransactionCalculator.mergeAdding(currentVatAmount.get(), itemVATAmount);
+			}
+		}
+
+		final IZUGFeRDAllowanceCharge[] charges = this.trans.getZFCharges();
+		if (charges != null) {
+			for (final IZUGFeRDAllowanceCharge currentCharge : charges) {
+				final BigDecimal taxPercent = currentCharge.getTaxRateApplicablePercent();
+				if (taxPercent != null) {
+					final String vatCategoryCode = currentCharge.getTaxCategoryCode() != null ? currentCharge.getTaxCategoryCode() : "S";
+					final Optional<VATAmount> currentChargeVatAmount = TransactionCalculator.getCurrentVatAmount(vatAmounts, vatCategoryCode, taxPercent);
+					final BigDecimal chargeBasis = getRoundedTotalAmount(currentCharge);
+					final VATAmount chargeVatAmount = new VATAmount(chargeBasis, chargeBasis.multiply(taxPercent.divide(new BigDecimal(100))), vatCategoryCode, vatDueDateTypeCode, taxPercent);
+					final String reasonText = currentCharge.getTaxExemptionReason();
+					if (reasonText != null) {
+						chargeVatAmount.setVatExemptionReasonText(reasonText);
+					}
+					final String reasonCode = currentCharge.getTaxExemptionReasonCode();
+					if (reasonCode != null) {
+						chargeVatAmount.setVatExemptionReasonCode(reasonCode);
+					}
+					if (currentChargeVatAmount.isEmpty()) {
+						vatAmounts.add(chargeVatAmount);
+					} else {
+						TransactionCalculator.mergeAdding(currentChargeVatAmount.get(), chargeVatAmount);
+					}
+				}
+			}
+		}
+		final IZUGFeRDAllowanceCharge[] allowances = this.trans.getZFAllowances();
+		if (allowances != null) {
+			for (final IZUGFeRDAllowanceCharge currentAllowance : allowances) {
+				final BigDecimal taxPercent = currentAllowance.getTaxRateApplicablePercent();
+				if (taxPercent != null) {
+					final String vatCategoryCode = currentAllowance.getTaxCategoryCode() != null ? currentAllowance.getTaxCategoryCode() : "S";
+					final Optional<VATAmount> currentAllowanceVatAmount = TransactionCalculator.getCurrentVatAmount(vatAmounts, vatCategoryCode, taxPercent);
+					final BigDecimal allowanceNegativeBasis = getRoundedTotalAmount(currentAllowance).negate();
+					final VATAmount allowanceVATAmount = new VATAmount(allowanceNegativeBasis, allowanceNegativeBasis.multiply(taxPercent.divide(new BigDecimal(100))), currentAllowance.getTaxCategoryCode() != null ? currentAllowance.getTaxCategoryCode() : "S", vatDueDateTypeCode, taxPercent);
+					final String reasonText = currentAllowance.getTaxExemptionReason();
+					if (reasonText != null) {
+						allowanceVATAmount.setVatExemptionReasonText(reasonText);
+					}
+					final String reasonCode = currentAllowance.getTaxExemptionReasonCode();
+					if (reasonCode != null) {
+						allowanceVATAmount.setVatExemptionReasonCode(reasonCode);
+					}
+					if (currentAllowanceVatAmount.isEmpty()) {
+						vatAmounts.add(allowanceVATAmount);
+					} else {
+						TransactionCalculator.mergeAdding(currentAllowanceVatAmount.get(), allowanceVATAmount);
+					}
+				}
+			}
+		}
+		final IZUGFeRDLogisticsServiceCharge[] logisticsCharges = this.trans.getZFLogisticsServiceCharges();
+		if (logisticsCharges != null) {
+			for (final IZUGFeRDLogisticsServiceCharge currentCharge : logisticsCharges) {
+				final BigDecimal taxPercent = currentCharge.getTaxRateApplicablePercent();
+				if (taxPercent != null) {
+					final String vatCategoryCode = currentCharge.getTaxCategoryCode() != null ? currentCharge.getTaxCategoryCode() : "S";
+					final Optional<VATAmount> currentChargeVatAmount = TransactionCalculator.getCurrentVatAmount(vatAmounts, vatCategoryCode, taxPercent);
+					final BigDecimal chargeBasis = currentCharge.getAppliedAmount();
+					final VATAmount chargeVatAmount = new VATAmount(chargeBasis, chargeBasis.multiply(taxPercent.divide(new BigDecimal(100))), vatCategoryCode, vatDueDateTypeCode, taxPercent);
+					final String reasonText = currentCharge.getTaxExemptionReason();
+					if (reasonText != null) {
+						chargeVatAmount.setVatExemptionReasonText(reasonText);
+					}
+					final String reasonCode = currentCharge.getTaxExemptionReasonCode();
+					if (reasonCode != null) {
+						chargeVatAmount.setVatExemptionReasonCode(reasonCode);
+					}
+					if (currentChargeVatAmount.isEmpty()) {
+						vatAmounts.add(chargeVatAmount);
+					} else {
+						TransactionCalculator.mergeAdding(currentChargeVatAmount.get(), chargeVatAmount);
+					}
+				}
+			}
+		}
+		return vatAmounts;
+	}
+
+	/**
+	 * add basis and VAT amount of toAdd to vatAmount and merge their exemption reasons
+	 * @param vatAmount the VAT amount to add to
+	 * @param toAdd the VAT amount to be added
+	 */
+	public static void mergeAdding(VATAmount vatAmount, VATAmount toAdd) {
+		vatAmount.setBasis(vatAmount.getBasis().add(toAdd.getBasis()));
+		vatAmount.setCalculated(vatAmount.getCalculated().add(toAdd.getCalculated()));
+		if (isNotBlank(toAdd.getVatExemptionReasonText())) {
+			Optional.ofNullable(vatAmount.getVatExemptionReasonText()).filter(reasonText -> !reasonText.equals(toAdd.getVatExemptionReasonText())).ifPresentOrElse(
+				text -> vatAmount.setVatExemptionReasonText(String.join(", ", text, toAdd.getVatExemptionReasonText())),
+				() -> vatAmount.setVatExemptionReasonText(toAdd.getVatExemptionReasonText()));
+		}
+	}
+
+	@Override
+	public BigDecimal getValue() {
+		return getTotal();
+	}
+
+	public BigDecimal getChargeTotal() {
+		return getChargesForPercent(null).setScale(2, RoundingMode.HALF_UP);
+	}
+
+	public BigDecimal getAllowanceTotal() {
+		return getAllowancesForPercent(null).setScale(2, RoundingMode.HALF_UP);
+	}
+
+	private static Optional<VATAmount> getCurrentVatAmount(List<VATAmount> vatAmounts, String vatCategoryCode, BigDecimal percentage) {
+		return vatAmounts.stream()
+			.filter(va -> Objects.equals(vatCategoryCode, va.getCategoryCode())
+				&& Optional.ofNullable(percentage).map(p -> va.getApplicablePercent() == null && p == null || p.compareTo(va.getApplicablePercent()) == 0).orElse(true))
+			.findFirst();
+	}
+
+	/**
+	 * @return the amount due for payment (BT-115): grand total minus prepaid amount plus rounding amount
+	 */
+	public BigDecimal getDuePayable() {
+		BigDecimal res = getGrandTotal().subtract(getTotalPrepaid());
+		if (trans.getRoundingAmount() != null) {
+			res = res.add(trans.getRoundingAmount());
+		}
+		return res;
+	}
+}
