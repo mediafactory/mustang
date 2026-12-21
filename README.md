@@ -16,12 +16,25 @@ Geprüft werden:
 
 ## Installation
 
-Voraussetzung: Python 3.9 oder neuer.
+Voraussetzung: Python 3.9 oder neuer, als 64-Bit-Version (Linux, macOS oder Windows). 32-Bit-Python
+wird nicht unterstützt, weil es `saxonche` dafür nicht gibt.
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -e ".[test]"
 ```
+
+Unter Windows (PowerShell oder Eingabeaufforderung):
+
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\pip install -e ".[test]"
+.venv\Scripts\mustang-validate rechnung.pdf > bericht.xml
+```
+
+Ob die installierte Python-Version 64 Bit hat, zeigt
+`python -c "import platform; print(platform.architecture()[0])"` (Ausgabe `64bit`). Die Angabe „win32“
+beim Start von Python steht auch bei 64-Bit-Versionen und sagt darüber nichts.
 
 Abhängigkeiten: `lxml` (XML-Schema), `saxonche` (Schematron, XSLT 2.0/3.0), `pikepdf` (PDF).
 

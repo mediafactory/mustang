@@ -18,6 +18,9 @@ jobs:
             os: ubuntu-latest
           - python-version: "3.14"
             os: ubuntu-latest
+          # 64-bit only: saxonche has no wheels for 32-bit Windows
+          - python-version: "3.12"
+            os: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

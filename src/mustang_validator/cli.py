@@ -31,6 +31,18 @@ def _make_validator(args) -> ZUGFeRDValidator:
     return zfv
 
 
+def _write_utf8(text: str) -> None:
+    """Write the report as UTF-8, as its XML declaration says, whatever the locale
+    encoding of stdout is (e.g. cp1252 when redirected to a file on Windows)."""
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is None:  # e.g. replaced by a StringIO
+        sys.stdout.write(text)
+        return
+    sys.stdout.flush()
+    buffer.write(text.encode("utf-8"))
+    buffer.flush()
+
+
 def _status(report: str) -> str:
     try:
         root = etree.fromstring(report.encode("utf-8"))
@@ -96,9 +108,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for source in args.source:
         zfv = _make_validator(args)
         report = zfv.validate(source)
-        sys.stdout.write(report)
-        if not report.endswith("\n"):
-            sys.stdout.write("\n")
+        _write_utf8(report if report.endswith("\n") else report + "\n")
         if zfv.has_options_error() and not os.path.isfile(source):
             print("File not found: %s" % source, file=sys.stderr)
         if not zfv.was_completely_valid():
