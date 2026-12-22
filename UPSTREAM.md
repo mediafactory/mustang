@@ -41,6 +41,18 @@ Danach:
 Der GitHub-Workflow `.github/workflows/upstream-sync.yml` macht Schritt 0 wöchentlich
 automatisch und öffnet einen Pull Request mit Artefakten, Bericht und Diff.
 
+## Offizielle Regeln beobachten
+
+Mustang übernimmt die EN16931-Regeln mit Verzögerung aus
+[ConnectingEurope/eInvoicing-EN16931](https://github.com/ConnectingEurope/eInvoicing-EN16931).
+Der Abgleich schaut deshalb auch dort nach neuen Commits. Welche Dateien er beobachtet und
+welcher Commit zuletzt gesehen wurde, steht in `upstream/upstream.json` unter `rule_sources`.
+
+Gibt es dort etwas Neues, nennt der Bericht unter „Official rules“ die Versionen, die Commits
+und einen Link zu den Änderungen. Kopiert wird nichts, auch wenn sich nur die offiziellen
+Regeln geändert haben. Der Pull Request ist dann reine Information: Mergen heißt „gesehen“.
+Eine wichtige Korrektur lässt sich wie im nächsten Abschnitt beschrieben vorziehen.
+
 ## Vorgezogene Korrekturen an Artefakten
 
 Ist ein Fehler in einer Regeldatei bei deren Herausgeber schon behoben, in Mustang aber noch

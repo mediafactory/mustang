@@ -14,7 +14,10 @@ What it does:
    ``upstream/java``) with the new commit and writes a unified diff plus a report
    naming the affected Python modules (``upstream/SYNC_REPORT.md``,
    ``upstream/pending.diff``). New Java files in the validator package are listed too.
-5. Updates ``upstream/upstream.json`` and the reference copies.
+5. Looks for new versions of the official rule files Mustang takes over with a delay
+   (``rule_sources`` in upstream.json). They are only reported, never copied: a fix can
+   be taken over ahead of Mustang with an entry in ``artifact_patches``.
+6. Updates ``upstream/upstream.json`` and the reference copies.
 
 Java code changes are *not* ported automatically: after a sync with code changes the
 status is ``port-pending``. Port the diff, run the tests, then call
@@ -153,6 +156,51 @@ def apply_patches(state: dict, source: Path, artifact_results: dict) -> tuple:
     return kept, obsolete
 
 
+def local_artifact(state: dict, upstream_path: str) -> Path:
+    """The file in the port that belongs to a path below one of the ``artifacts`` directories."""
+    for upstream_dir, local_dir in state["artifacts"].items():
+        prefix = upstream_dir.rstrip("/") + "/"
+        if upstream_path.startswith(prefix):
+            return ROOT / local_dir / upstream_path[len(prefix):]
+    raise ValueError("not an artifact: %s" % upstream_path)
+
+
+def rule_version(content: bytes) -> str:
+    match = re.search(rb"<!--\s*(Schematron version .*?)\s*-->", content[:5000])
+    return match.group(1).decode("utf-8", errors="replace") if match else "unknown version"
+
+
+def check_rule_sources(state: dict) -> list:
+    """The ``rule_sources`` with commits newer than ``seen_commit``."""
+    updates = []
+    for source in state.get("rule_sources", []):
+        history = json.loads(_request("https://api.github.com/repos/%s/commits?sha=%s&path=%s&per_page=50"
+                                      % (source["repository"], source["branch"], source["path"])))
+        if not history:
+            raise RuntimeError("no commits found for %s in %s, was the file moved?"
+                               % (source["path"], source["repository"]))
+        commits = []
+        for entry in history:
+            if entry["sha"] == source["seen_commit"]:
+                break
+            commits.append({"sha": entry["sha"], "date": entry["commit"]["committer"]["date"][:10],
+                            "title": (entry["commit"]["message"].splitlines() or [""])[0]})
+        if not commits:
+            continue
+        official = _request("https://raw.githubusercontent.com/%s/%s/%s"
+                            % (source["repository"], commits[0]["sha"], source["path"]))
+        used = local_artifact(state, source["used_as"]).read_bytes()
+        updates.append({"source": source, "commits": commits, "identical": official == used,
+                        "official_version": rule_version(official), "used_version": rule_version(used)})
+    return updates
+
+
+def _code(text: str) -> str:
+    """Third party text as inline code, so that GitHub does not turn @names and #123 into
+    notifications and references when the report becomes the text of a pull request."""
+    return "`%s`" % text.replace("`", "'")
+
+
 def mirror_dir(new: Path, current: Path, result: dict) -> None:
     for f in result["removed"]:
         (current / f).unlink()
@@ -196,9 +244,16 @@ def mustang_version(source: Path) -> str:
 
 
 def write_report(state: dict, commit: dict, artifact_results: dict, changed_java: list, untracked: list,
-                 checked_only: bool, kept_patches: list = (), obsolete_patches: list = ()) -> str:
+                 checked_only: bool, kept_patches: list = (), obsolete_patches: list = (),
+                 rule_updates: list = ()) -> str:
+    # the first line is also the title of the pull request
+    titles = []
+    if commit["sha"] != state["commit"] or not rule_updates:
+        titles.append("Sync with mustangproject %s" % commit["sha"][:7])
+    if rule_updates:
+        titles.append("New commits in the official rules")
     lines = [
-        "# Upstream sync report",
+        "# " + ", ".join(titles),
         "",
         "- Upstream: https://github.com/%s/commit/%s" % (state["repository"], commit["sha"]),
         "- Commit date: %s" % commit["date"],
@@ -219,11 +274,29 @@ def write_report(state: dict, commit: dict, artifact_results: dict, changed_java
     if kept_patches or obsolete_patches:
         lines += ["### Patched artefacts", ""]
         for patch in kept_patches:
-            lines.append("- kept, not fixed upstream yet: `%s` (%s)" % (patch["path"], patch["reason"]))
+            lines.append("- kept, not fixed upstream yet: `%s` (%s)" % (patch["path"], _code(patch["reason"])))
         for patch in obsolete_patches:
             lines.append("- DROPPED, upstream changed the file, check that it contains the fix: `%s` (%s)"
-                         % (patch["path"], patch["reason"]))
+                         % (patch["path"], _code(patch["reason"])))
         lines.append("")
+    if rule_updates:
+        lines += ["## Official rules", "",
+                  "Not copied automatically. Usually Mustang takes them over later; to use a fix earlier see "
+                  "`artifact_patches` in UPSTREAM.md.", ""]
+        for update in rule_updates:
+            source = update["source"]
+            lines += [
+                "### `%s` (%s)" % (source["path"], source["repository"]),
+                "",
+                "- Official: %s" % _code(update["official_version"]),
+                "- Used here: %s, %s" % (_code(update["used_version"]),
+                                         "identical" if update["identical"] else "**differs**"),
+                "- Changes: https://github.com/%s/compare/%s...%s"
+                % (source["repository"], source["seen_commit"][:12], update["commits"][0]["sha"][:12]),
+            ]
+            for c in update["commits"]:
+                lines.append("  - %s %s %s" % (c["date"], c["sha"][:7], _code(c["title"])))
+            lines.append("")
     lines += ["## Java code to port", ""]
     if not changed_java and not untracked:
         lines.append("No changes in the tracked Java sources.")
@@ -265,7 +338,8 @@ def main(argv=None) -> int:
         return 0
 
     commit = resolve_commit(state["repository"], args.ref or state["branch"])
-    if commit["sha"] == state["commit"] and not args.ref:
+    rule_updates = check_rule_sources(state)
+    if commit["sha"] == state["commit"] and not args.ref and not rule_updates:
         print("Already at upstream %s (%s)." % (commit["sha"][:7], commit["date"]))
         if state.get("status") == "port-pending":
             print("Java changes are still waiting to be ported, see upstream/SYNC_REPORT.md.")
@@ -282,11 +356,13 @@ def main(argv=None) -> int:
         has_changes = bool(changed_java or untracked or any(any(r.values()) for r in artifact_results.values()))
 
         report = write_report(state, commit, artifact_results, changed_java, untracked, checked_only=args.check,
-                              kept_patches=kept_patches, obsolete_patches=obsolete_patches)
+                              kept_patches=kept_patches, obsolete_patches=obsolete_patches,
+                              rule_updates=rule_updates)
         print(report)
 
         if args.check:
-            return EXIT_UPSTREAM_CHANGED if has_changes or commit["sha"] != state["commit"] else 0
+            changed = has_changes or rule_updates or commit["sha"] != state["commit"]
+            return EXIT_UPSTREAM_CHANGED if changed else 0
 
         for upstream_path, local_path in state["artifacts"].items():
             mirror_dir(source / upstream_path, ROOT / local_path, artifact_results[upstream_path])
@@ -309,6 +385,8 @@ def main(argv=None) -> int:
         state["mustang_version"] = mustang_version(source) or state.get("mustang_version", "")
         state["pending_java_changes"] = pending
         state["artifact_patches"] = kept_patches
+        for update in rule_updates:  # the entries of state["rule_sources"]
+            update["source"]["seen_commit"] = update["commits"][0]["sha"]
         state["status"] = "port-pending" if pending else "ported"
         save_state(state)
         if not pending:

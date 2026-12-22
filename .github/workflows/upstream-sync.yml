@@ -1,8 +1,9 @@
 name: upstream-sync
 
-# Weekly check for changes in ZUGFeRD/mustangproject. If there are any, the validation
-# artefacts and test files are updated and a pull request with the sync report and the
-# Java diff to port is opened.
+# Weekly check for changes in ZUGFeRD/mustangproject and in the official EN16931 rules
+# (rule_sources in upstream/upstream.json). If there are any, the validation artefacts and
+# test files are updated from Mustang and a pull request with the sync report and the Java
+# diff to port is opened. New official rules are only reported.
 #
 # Requires the repository setting "Allow GitHub Actions to create and approve pull requests"
 # (Settings -> Actions -> General -> Workflow permissions).
@@ -36,8 +37,10 @@ jobs:
             echo "No upstream changes."
             exit 0
           fi
-          commit=$(python -c "import json; print(json.load(open('upstream/upstream.json'))['commit'][:7])")
-          branch="upstream-sync/$commit"
+          # one branch per state of Mustang and the official rules
+          versions=$(python -c "import json; s = json.load(open('upstream/upstream.json')); print('-'.join([s['commit'][:7]] + sorted({r['seen_commit'][:7] for r in s['rule_sources']})))")
+          branch="upstream-sync/$versions"
+          title=$(head -n 1 upstream/SYNC_REPORT.md | sed 's/^# //')
           if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
             echo "Branch $branch exists already."
             exit 0
@@ -46,6 +49,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
           git add -A
-          git commit -m "Sync with mustangproject $commit"
+          git commit -m "$title"
           git push origin "$branch"
-          gh pr create --title "Sync with mustangproject $commit" --body-file upstream/SYNC_REPORT.md
+          gh pr create --title "$title" --body-file upstream/SYNC_REPORT.md
