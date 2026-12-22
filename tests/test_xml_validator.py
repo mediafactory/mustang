@@ -1,5 +1,9 @@
 """Ported from validator/src/test/java/org/mustangproject/validator/XMLValidatorTest.java."""
 
+import re
+
+import pytest
+
 from conftest import count, report_root, resource, status, validate_xml_file
 
 from mustang_validator import ESeverity, ValidationContext, XMLValidator, __version__
@@ -225,3 +229,21 @@ def test_cii_after_ubl_with_cleared_context():
     assert count(expected, "//error") == 4
     assert count(actual, "//error") == 4
     assert status(actual) == "invalid"
+
+
+# (not in the Java tests) EN16931 1.3.17 rejected the prefix EL, see "artifact_patches" in upstream.json
+@pytest.mark.parametrize("name", ["validXRV30.xml", "validV2.xml", "01.01a-INVOICE_ubl.xml", "EN16931_Einfach.ubl.xml"])
+@pytest.mark.parametrize("prefix, valid", [("DE", True), ("EL", True), ("GR", True), ("XI", True), ("QQ", False)])
+def test_vat_identifier_prefix(name, prefix, valid):
+    with open(resource(name), "r", encoding="utf-8") as f:
+        xml = f.read()
+    pattern = (r'(<ram:ID schemeID="VA">)[^<]*' if "CrossIndustryInvoice" in xml
+               else r"(<cac:PartyTaxScheme>\s*<cbc:CompanyID[^>]*>)[^<]*")
+    xml, replaced = re.subn(pattern, r"\g<1>%s123456789" % prefix, xml)
+    assert replaced
+    xv = XMLValidator(ValidationContext(None))
+    xv.set_string_content(xml)
+    xv.validate()
+    root = report_root("<validation>%s</validation>" % xv.get_xml_result())
+    assert bool(root.xpath("//error[contains(., 'BR-CO-09')]")) != valid
+    assert status(root) == ("valid" if valid else "invalid")

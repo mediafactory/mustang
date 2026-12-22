@@ -7,6 +7,9 @@ What it does:
 2. Downloads that commit as tarball from GitHub (only the needed paths are extracted).
 3. Copies the validation artefacts (XML schemas, Schematron XSLTs) and the test
    resources 1:1 into the port; files removed upstream are removed here as well.
+   Exception: a file listed in ``artifact_patches`` (upstream.json) is kept as long as
+   upstream still has the faulty version it replaces (``replaces_sha256``). As soon as
+   upstream changes the file, the upstream version is taken and the entry is dropped.
 4. Compares the Java sources the port is based on (reference copies in
    ``upstream/java``) with the new commit and writes a unified diff plus a report
    naming the affected Python modules (``upstream/SYNC_REPORT.md``,
@@ -32,6 +35,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import filecmp
+import hashlib
 import io
 import json
 import os
@@ -130,6 +134,25 @@ def compare_dirs(new: Path, current: Path) -> dict:
     }
 
 
+def apply_patches(state: dict, source: Path, artifact_results: dict) -> tuple:
+    """Take the patched artefacts that are still needed out of the changes to be mirrored.
+
+    Returns the kept and the obsolete entries of ``artifact_patches``."""
+    kept, obsolete = [], []
+    for patch in state.get("artifact_patches", []):
+        upstream_file = source / patch["path"]
+        if (upstream_file.is_file()
+                and hashlib.sha256(upstream_file.read_bytes()).hexdigest() == patch["replaces_sha256"]):
+            kept.append(patch)
+            for upstream_path, result in artifact_results.items():
+                prefix = upstream_path.rstrip("/") + "/"
+                if patch["path"].startswith(prefix):
+                    result["changed"] = [f for f in result["changed"] if prefix + f != patch["path"]]
+        else:
+            obsolete.append(patch)
+    return kept, obsolete
+
+
 def mirror_dir(new: Path, current: Path, result: dict) -> None:
     for f in result["removed"]:
         (current / f).unlink()
@@ -173,7 +196,7 @@ def mustang_version(source: Path) -> str:
 
 
 def write_report(state: dict, commit: dict, artifact_results: dict, changed_java: list, untracked: list,
-                 checked_only: bool) -> str:
+                 checked_only: bool, kept_patches: list = (), obsolete_patches: list = ()) -> str:
     lines = [
         "# Upstream sync report",
         "",
@@ -192,6 +215,14 @@ def write_report(state: dict, commit: dict, artifact_results: dict, changed_java
         for kind in ("added", "changed", "removed"):
             for f in result[kind]:
                 lines.append("- %s: `%s`" % (kind, f))
+        lines.append("")
+    if kept_patches or obsolete_patches:
+        lines += ["### Patched artefacts", ""]
+        for patch in kept_patches:
+            lines.append("- kept, not fixed upstream yet: `%s` (%s)" % (patch["path"], patch["reason"]))
+        for patch in obsolete_patches:
+            lines.append("- DROPPED, upstream changed the file, check that it contains the fix: `%s` (%s)"
+                         % (patch["path"], patch["reason"]))
         lines.append("")
     lines += ["## Java code to port", ""]
     if not changed_java and not untracked:
@@ -246,10 +277,12 @@ def main(argv=None) -> int:
             upstream_path: compare_dirs(source / upstream_path, ROOT / local_path)
             for upstream_path, local_path in state["artifacts"].items()
         }
+        kept_patches, obsolete_patches = apply_patches(state, source, artifact_results)
         diff_text, changed_java, untracked = java_diff(state, source)
         has_changes = bool(changed_java or untracked or any(any(r.values()) for r in artifact_results.values()))
 
-        report = write_report(state, commit, artifact_results, changed_java, untracked, checked_only=args.check)
+        report = write_report(state, commit, artifact_results, changed_java, untracked, checked_only=args.check,
+                              kept_patches=kept_patches, obsolete_patches=obsolete_patches)
         print(report)
 
         if args.check:
@@ -275,6 +308,7 @@ def main(argv=None) -> int:
         state["commit_date"] = commit["date"]
         state["mustang_version"] = mustang_version(source) or state.get("mustang_version", "")
         state["pending_java_changes"] = pending
+        state["artifact_patches"] = kept_patches
         state["status"] = "port-pending" if pending else "ported"
         save_state(state)
         if not pending:

@@ -11,6 +11,20 @@
     "validator/src/main/resources/xslt": "src/mustang_validator/resources/xslt",
     "validator/src/test/resources": "tests/resources"
   },
+  "artifact_patches": [
+    {
+      "path": "validator/src/main/resources/xslt/en16931schematron/EN16931-CII-validation.xslt",
+      "replaces_sha256": "0757f07909938b1b297b8356ab7b66406c89f1b342325385d6a2def998c817f0",
+      "source": "https://github.com/ConnectingEurope/eInvoicing-EN16931/blob/07682d7185214989c903923664ae5cf233b4cf31/cii/xslt/EN16931-CII-validation.xslt",
+      "reason": "EN16931 1.3.17.1 instead of 1.3.17: BR-CO-09 rejects Greek VAT identifiers (EL), https://github.com/ConnectingEurope/eInvoicing-EN16931/issues/532"
+    },
+    {
+      "path": "validator/src/main/resources/xslt/en16931schematron/EN16931-UBL-validation.xslt",
+      "replaces_sha256": "fc4e6cfa8596bba0c2abd19038a98960c6ee9fc1f44566787c115efd4f4aca7c",
+      "source": "https://github.com/ConnectingEurope/eInvoicing-EN16931/blob/07682d7185214989c903923664ae5cf233b4cf31/ubl/xslt/EN16931-UBL-validation.xslt",
+      "reason": "EN16931 1.3.17.1 instead of 1.3.17: BR-CO-09 rejects Greek VAT identifiers (EL), https://github.com/ConnectingEurope/eInvoicing-EN16931/issues/532"
+    }
+  ],
   "watched_java_dirs": [
     "validator/src/main/java/org/mustangproject/validator"
   ],

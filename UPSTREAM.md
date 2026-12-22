@@ -10,7 +10,8 @@ Dieses Paket ist eine Portierung des Moduls `validator` aus
   Mustang 2.27.1-SNAPSHOT).
 - **Artefakte unverändert übernehmen:** XML-Schemas und Schematron-XSLTs
   (`validator/src/main/resources/schema` und `/xslt`) sowie die Testdateien
-  (`validator/src/test/resources`) werden 1:1 kopiert, nie von Hand geändert.
+  (`validator/src/test/resources`) werden 1:1 kopiert, nie von Hand geändert. Einzige
+  Ausnahme sind vorgezogene offizielle Korrekturen, siehe unten.
 - **Referenzkopien des Java-Codes:** `upstream/java/` enthält die Java-Dateien, auf denen
   die Portierung beruht, im Stand des Basis-Commits. Daraus entsteht beim Abgleich der
   Diff, der portiert werden muss.
@@ -39,6 +40,22 @@ Danach:
 
 Der GitHub-Workflow `.github/workflows/upstream-sync.yml` macht Schritt 0 wöchentlich
 automatisch und öffnet einen Pull Request mit Artefakten, Bericht und Diff.
+
+## Vorgezogene Korrekturen an Artefakten
+
+Ist ein Fehler in einer Regeldatei bei deren Herausgeber schon behoben, in Mustang aber noch
+nicht, kann die korrigierte Originaldatei vorab übernommen werden. Sie wird in
+`upstream/upstream.json` unter `artifact_patches` eingetragen: Pfad im Upstream, SHA-256 der
+fehlerhaften Upstream-Fassung (`replaces_sha256`), Quelle und Grund.
+
+Der Abgleich lässt die Datei stehen, solange Mustang noch genau diese fehlerhafte Fassung
+ausliefert. Sobald Mustang die Datei ändert, wird wieder deren Fassung übernommen, der Eintrag
+entfällt und der Bericht weist mit „DROPPED“ darauf hin. Zu jeder Korrektur gehört ein Test,
+der anschlägt, falls der Fehler dabei zurückkommt.
+
+| Datei | Korrektur | Test |
+|---|---|---|
+| `EN16931-CII-validation.xslt`, `EN16931-UBL-validation.xslt` | EN16931 1.3.17.1 statt 1.3.17: BR-CO-09 lehnte griechische USt-IdNrn. mit `EL` ab ([Issue 532](https://github.com/ConnectingEurope/eInvoicing-EN16931/issues/532)) | `test_vat_identifier_prefix` |
 
 ## Zuordnung Java → Python
 
