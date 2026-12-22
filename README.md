@@ -57,6 +57,26 @@ mustang-validate --expect valid testdaten/        # wie validateExpectValid der 
 
 Der Bericht wird auf stdout ausgegeben; der Exit-Code ist 0 bei gültiger und 255 bei ungültiger Datei.
 
+### Gesamtergebnis bei PDF-Dateien
+
+Der Bericht zu einem PDF enthält drei Ergebnisse: `<summary>` in `<pdf>`, in `<xml>` und am Ende das
+Gesamtergebnis. **Ohne weitere Option gilt das Gesamtergebnis – wie im Java-Original – nur für den
+XML-Teil.** Eine PDF-Rechnung mit gültiger XML ist damit insgesamt `valid` (Exit-Code 0), auch wenn der
+PDF-Teil `invalid` ist, zum Beispiel wegen „Not a PDF/A-3“.
+
+Mit `--use-pdf-validity` zählt der PDF-Teil mit. Ist er ungültig, sind das letzte `<summary>` im Bericht
+`invalid` und der Exit-Code 255:
+
+| PDF-Teil | XML-Teil | Gesamt | Gesamt mit `--use-pdf-validity` |
+|---|---|---|---|
+| valid | valid | valid (0) | valid (0) |
+| invalid | valid | valid (0) | **invalid (255)** |
+| valid | invalid | invalid (255) | invalid (255) |
+| invalid | invalid | invalid (255) | invalid (255) |
+
+`--no-pdfa` schaltet nur veraPDF ab. Die PDF/A-Kennung in den XMP-Metadaten wird weiterhin geprüft,
+„Not a PDF/A-3“ kann also auch damit gemeldet werden.
+
 Python:
 
 ```python
@@ -65,7 +85,10 @@ from mustang_validator import ZUGFeRDValidator
 validator = ZUGFeRDValidator()
 report = validator.validate("rechnung.pdf")     # auch: validator.validate(bytes, "name.pdf")
 print(report)
-print(validator.was_completely_valid())
+print(validator.was_completely_valid())         # entspricht dem letzten <summary> im Bericht
+
+# PDF-Teil beim Gesamtergebnis berücksichtigen (wie --use-pdf-validity), vor validate() aufrufen:
+validator.enable_use_of_pdf_validity_for_complete_validity()
 ```
 
 ## Tests

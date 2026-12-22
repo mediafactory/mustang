@@ -52,7 +52,13 @@ class ZUGFeRDValidator:
         self._disable_arithmetic_check = True
 
     def enable_use_of_pdf_validity_for_complete_validity(self) -> None:
-        """Let the PDF validity count for :meth:`was_completely_valid` as well."""
+        """Let the PDF validity count for the overall result as well, i.e. for
+        :meth:`was_completely_valid` and the last ``<summary>`` of the report.
+
+        Without it the overall result is the one of the XML part only, even if the PDF
+        part is invalid, e.g. because of "Not a PDF/A-3". (In Java the option changes
+        ``wasCompletelyValid()`` but not the report.)
+        """
         self._use_pdf_validity_for_complete_validity = True
 
     def enable_fail_on_warnings(self) -> None:
@@ -68,7 +74,8 @@ class ZUGFeRDValidator:
         return not self.options_recognized
 
     def was_completely_valid(self) -> bool:
-        """True if the XML (and, if enabled, the PDF) contained no errors."""
+        """True if the XML (and, if enabled, the PDF) contained no errors;
+        always the same as the status of the last ``<summary>`` of the report."""
         return self._was_completely_valid
 
     def get_pdf_validity(self) -> bool:
@@ -201,9 +208,13 @@ class ZUGFeRDValidator:
             LOGGER.info("%s", e)
             ctx.set_invalid()
         finally:
+            xml_validity = ctx.is_valid()
+            if self._use_pdf_validity_for_complete_validity and not self.pdf_validity:
+                ctx.set_invalid()  # the overall summary has to match was_completely_valid()
+            self._was_completely_valid = ctx.is_valid()
             result.append(ctx.get_xml_result())
             result.append("</validation>")
-        return self._format_output("".join(result), is_pdf)
+        return self._format_output("".join(result), is_pdf, xml_validity)
 
     def _get_pdf_validation_results(self, result: List[str], pdfv: PDFValidator, xv: XMLValidator) -> None:
         result.append(pdfv.get_xml_result())
@@ -219,8 +230,7 @@ class ZUGFeRDValidator:
                 ValidationResultItem(ESeverity.exception, "XML could not be extracted").set_section(17)
             )
 
-    def _format_output(self, report: str, is_pdf: bool) -> str:
-        xml_validity = self.context.is_valid()
+    def _format_output(self, report: str, is_pdf: bool, xml_validity: bool) -> str:
         duration = int((time.time() - self.start_time) * 1000)
         pdf_result = "absent" if not is_pdf else ("valid" if self.pdf_validity else "invalid")
         LOGGER.info(
@@ -236,10 +246,6 @@ class ZUGFeRDValidator:
             self.context.get_csv_id_result(),
             self.log_append or "",
         )
-        if self._use_pdf_validity_for_complete_validity:
-            self._was_completely_valid = xml_validity and self.pdf_validity
-        else:
-            self._was_completely_valid = xml_validity
         return pretty_print(report)
 
 

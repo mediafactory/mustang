@@ -75,7 +75,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="mustang-validate",
         description="Validate ZUGFeRD/Factur-X/XRechnung/Order-X invoices (PDF or XML). "
-        "Prints the XML validation report; the exit code is 255 if the file is invalid.",
+        "Prints the XML validation report; the exit code is 255 if the file is invalid. "
+        "By default the overall result (last <summary> of the report and exit code) is the result of the "
+        "XML part only: a PDF with a valid XML is valid even if its PDF part is invalid, e.g. because of "
+        "\"Not a PDF/A-3\". Use --use-pdf-validity to let the PDF part count as well.",
     )
     parser.add_argument("source", nargs="+", help="PDF or XML file(s); a directory together with --expect")
     parser.add_argument("--no-notices", action="store_true", help="refrain from reporting notices")
@@ -84,9 +87,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--log-append", "--logAppend", metavar="TEXT", help="text to be added to the log line")
     parser.add_argument("--verapdf", metavar="PATH", help="veraPDF executable for the PDF/A validation "
                         "(default: $MUSTANG_VERAPDF or verapdf on the PATH)")
-    parser.add_argument("--no-pdfa", action="store_true", help="do not run veraPDF")
+    parser.add_argument("--no-pdfa", action="store_true",
+                        help="do not run veraPDF; the PDF/A identification in the XMP metadata is still checked")
     parser.add_argument("--use-pdf-validity", action="store_true",
-                        help="let PDF/A problems make the overall result (exit code) invalid as well")
+                        help="let errors in the PDF part (e.g. \"Not a PDF/A-3\") make the overall result "
+                        "invalid as well, both the last <summary> of the report and the exit code")
     parser.add_argument("--expect", choices=("valid", "invalid"),
                         help="validate the given directories recursively and check that every file has this result")
     parser.add_argument("--exclude", action="append", metavar="FILENAME", help="file name to skip with --expect")

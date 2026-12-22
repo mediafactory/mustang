@@ -71,4 +71,5 @@ Die vollständige, maschinenlesbare Liste steht in `upstream/upstream.json` (`ja
 | Fehlendes Profil | NullPointerException → exception (Abschnitt 22) | gleiche Meldungsart mit lesbarem Text | |
 | Fehlender `unitCode` bei UBL-Mengen | NullPointerException | ignoriert | für die Rechnung irrelevant, Schematron meldet es ohnehin |
 | `<validator version="…">` im Bericht | Mustang-Version | Version dieses Pakets | |
+| Gesamtergebnis mit `enableUseOfPdfValidityForCompleteValidity` (`--use-pdf-validity`) | ändert nur `wasCompletelyValid()`, das letzte `<summary>` im Bericht bleibt beim Ergebnis des XML-Teils | ändert beides | wer den Bericht auswertet, sieht dasselbe Ergebnis wie beim Exit-Code; ohne die Option ist der Bericht wie in Java |
 | Exit-Code der CLI | `System.exit(-1)` | 255 | identisch auf Unix |
