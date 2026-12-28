@@ -1,0 +1,269 @@
+--- a/Mustang-CLI/src/main/java/org/mustangproject/commandline/Main.java
++++ b/Mustang-CLI/src/main/java/org/mustangproject/commandline/Main.java
+@@ -115,6 +115,7 @@
+ 				+ "                Additional parameters (optional - user will be prompted if not defined)\n"
+ 				+ "                [--source <filename>]: input PDF or XML file\n"
+ 				+ "                [--log-as-pdf]: save log output as pdf\n"
++				+ "                [--language <lang>]: set language of that pdf (en, fr or de, default: de)\n"
+ 				+ "        --action validateExpectInvalid  validate directory recursively expecting negative results \n"
+ 				+ "                [--no-notices]: refrain from reporting notices\n"
+ 				+ "                [--fail-on-warnings]: treat warnings as errors\n"
+@@ -490,7 +491,7 @@
+ 					performUBL(sourceName, outName, profileID, customizationID);
+ 					optionsRecognized = true;
+ 				} else if (action != null && action.equals("validate")) {
+-					optionsRecognized = performValidate(sourceName, noNotices, noArithmeticCheck, failOnWarnings, cmd.getOptionValue("logAppend"), LogAsPDF);
++					optionsRecognized = performValidate(sourceName, noNotices, noArithmeticCheck, failOnWarnings, cmd.getOptionValue("logAppend"), LogAsPDF, lang);
+ 				} else if (action != null && action.equals("validateExpectValid")) {
+ 					optionsRecognized = performValidateExpect(true, directoryName, excludedFilenames, failOnWarnings);
+ 				} else if (action != null && action.equals("validateExpectInvalid")) {
+@@ -517,8 +518,15 @@
+ 
+ 	}
+ 
+-	private static boolean performValidate(String sourceName, boolean noNotices, boolean noArithmeticCheck, boolean failOnWarnings, String logAppend, boolean createLogAsPDF) {
++	private static boolean performValidate(String sourceName, boolean noNotices, boolean noArithmeticCheck, boolean failOnWarnings, String logAppend, boolean createLogAsPDF, String lang) {
+ 		boolean optionsRecognized;
++		ValidationLogVisualizer.Language logLanguage = ValidationLogVisualizer.Language.DE;
++		if (createLogAsPDF && lang != null) {
++			if (!lang.matches("(?i)en|fr|de")) {
++				throw new IllegalArgumentException("Unknown language '" + lang + "', please use en, fr or de");
++			}
++			logLanguage = ValidationLogVisualizer.Language.valueOf(lang.toUpperCase(java.util.Locale.ROOT));
++		}
+ 		if (sourceName == null) {
+ 			sourceName = getFilenameFromUser("Source PDF or XML", "invoice.pdf", "pdf|xml", true, false);
+ 		}
+@@ -543,7 +551,7 @@
+ 			ValidationLogVisualizer vlvi = new ValidationLogVisualizer();
+ 			String fileBasename = FilenameUtils.getBaseName(sourceName);
+ 
+-			vlvi.toPDF(validationResultXML, fileBasename + "_result.pdf");
++			vlvi.toPDF(validationResultXML, fileBasename + "_result.pdf", logLanguage);
+ 		}
+ 		optionsRecognized = !zfv.hasOptionsError();
+ 		if (!zfv.wasCompletelyValid()) {
+@@ -828,11 +836,15 @@
+ 					.setZUGFeRDVersion(zfIntVersion)
+ 					.setCreator(System.getProperty("user.name")).setProfile(zfConformanceLevelProfile);
+ 
+-			if (format.equals("zf") && zfIntVersion == 1) {
+-				// Only ZUGFeRD 1 has metadata of its own. Since ZUGFeRD 2.1, ZUGFeRD 2 uses the
+-				// Factur-X conventions for the hybrid PDF: the file name factur-x.xml, the XMP
+-				// prefix fx, its namespace and fx:Version 1.0 (Factur-X BR-HYBRID-04/05/08/10/13).
+-				// The ZUGFeRD 2.0 conventions (zugferd-invoice.xml, prefix zf) are rejected today.
++			if (format.equals("zf")) {
++				if (zfIntVersion == 2) {
++					// Since ZUGFeRD 2.1, ZUGFeRD 2 uses the Factur-X conventions for the hybrid PDF
++					// (factur-x.xml, XMP prefix fx, fx:Version 1.0, Factur-X BR-HYBRID-04/05/08/10/13).
++					// --format zf --version 2 deliberately keeps the ZUGFeRD 2.0 conventions.
++					System.err.println("Warning: --format zf --version 2 creates a ZUGFeRD 2.0 file"
++						+ " (zugferd-invoice.xml)."
++						+ " For ZUGFeRD 2.x please use --format fx --version 1 (Factur-X 1.x).");
++				}
+ 				ze.disableFacturX();
+ 			}
+ 
+--- a/library/src/main/java/org/mustangproject/Item.java
++++ b/library/src/main/java/org/mustangproject/Item.java
+@@ -50,6 +50,7 @@
+ 	protected String parentLineID;
+ 	protected String lineStatusReasonCode;
+  	protected TradeParty lineSeller;
++	protected TradeParty lineShipTo;
+ 	protected ReferencedDocument despatchAdviceReferencedDocument;
+ 	protected ReferencedDocument deliveryNoteReferencedDocument;
+ 
+@@ -100,6 +101,11 @@
+ 			icnm.getAsNodeMap("ClassifiedTaxCategory")
+ 				.flatMap(m -> m.getAsBigDecimal("Percent"))
+ 				.ifPresent(product::setVATPercent);
++			icnm.getAsNodeMap("ClassifiedTaxCategory")
++				.flatMap(m -> m.getAsString("ID"))
++				.map(String::trim)
++				.filter(code -> !code.isEmpty())
++				.ifPresent(product::setTaxCategoryCode);
+ 
+ 
+ 
+@@ -213,6 +219,9 @@
+ 						String basisAmountString = gpptpAtacNodes.getAsStringOrNull("BasisAmount");
+ 						String reason = gpptpAtacNodes.getAsStringOrNull("Reason");
+ 						String reasonCode = gpptpAtacNodes.getAsStringOrNull("ReasonCode");
++						if (amountString == null && percentString == null) {
++							return;
++						}
+ 						Allowance allowance = new Allowance();
+ 						Charge charge = new Charge();
+ 						if (amountString != null) {
+@@ -238,10 +247,14 @@
+ 
+ 						if (isChargeString.equalsIgnoreCase("false")) {
+ 							product.addAllowance(allowance);
+-							setPrice(getPrice().add(allowance.getTotalAmount()));
++							if (allowance.getTotalAmount() != null) {
++								setPrice(getPrice().add(allowance.getTotalAmount()));
++							}
+ 						} else {
+ 							product.addCharge(charge);
+-							setPrice(getPrice().subtract(charge.getTotalAmount()));
++							if (charge.getTotalAmount() != null) {
++								setPrice(getPrice().subtract(charge.getTotalAmount()));
++							}
+ 						}
+ 					})));
+ 			icnm.getAllNodes("AdditionalReferencedDocument").map(ReferencedDocument::fromNode).forEach(this::addReferencedDocument);
+@@ -260,6 +273,17 @@
+ 				}
+ 			});
+ 
++		itemMap.getAsNodeMap("SpecifiedLineTradeDelivery").flatMap(icnm -> icnm.getNode("ShipToTradeParty")).ifPresent(shipTo -> setLineShipTo(new TradeParty(new NodeList() {
++			@Override
++			public Node item(int index) {
++				return index == 0 ? shipTo : null;
++			}
++
++			@Override
++			public int getLength() {
++				return 1;
++			}
++		})));
+ 		itemMap.getAsNodeMap("SpecifiedLineTradeDelivery").flatMap(icnm -> icnm.getNode("DespatchAdviceReferencedDocument")).map(ReferencedDocument::fromNode).ifPresent(this::setDespatchAdviceReferencedDocument);
+ 		itemMap.getAsNodeMap("SpecifiedLineTradeDelivery").flatMap(icnm -> icnm.getNode("DeliveryNoteReferencedDocument")).map(ReferencedDocument::fromNode).ifPresent(this::setDeliveryNoteReferencedDocument);
+ /*
+@@ -445,21 +469,26 @@
+ 		if (taxNodes.getLength() != 0) {
+ 			for (int i = 0; i < taxNodes.getLength(); i++) {
+ 				final Node taxNode = taxNodes.item(i);
+-				if (!taxNode.getLocalName().equals("ApplicableTradeTax")) {
++				// CII: ApplicableTradeTax, UBL: TaxSubtotal/TaxCategory
++				boolean isUBL = taxNode.getLocalName().equals("TaxCategory");
++				if (!isUBL && !taxNode.getLocalName().equals("ApplicableTradeTax")) {
+ 					continue;
+ 				}
+ 				NodeList taxChilds = taxNode.getChildNodes();
+ 				NodeMap taxChildMap = new NodeMap(taxChilds);
+-				String taxCategoryCode = taxChildMap.getAsStringOrNull("CategoryCode");
+-				BigDecimal rateApplicablePercent = taxChildMap.getAsBigDecimal("RateApplicablePercent", "ApplicablePercent").orElse(null);
++				String taxCategoryCode = taxChildMap.getAsStringOrNull(isUBL ? "ID" : "CategoryCode");
++				if (taxCategoryCode != null) {
++					taxCategoryCode = taxCategoryCode.trim();
++				}
++				BigDecimal rateApplicablePercent = taxChildMap.getAsBigDecimal("RateApplicablePercent", "ApplicablePercent", "Percent").orElse(null);
+ 
+ 				if (taxCategoryCode != null && rateApplicablePercent != null && taxCategoryCode.equals(this.product.taxCategoryCode) && (this.product.getVATPercent() == null || rateApplicablePercent.compareTo(this.product.getVATPercent()) == 0)) {
+ 					// If product Exempt not already set (i.e. by per line-item exempt fields, set it from VAT Breakdown
+ 					if (this.product.getTaxExemptionReason() == null) {
+-						this.product.setTaxExemptionReason(taxChildMap.getAsStringOrNull("ExemptionReason"));
++						this.product.setTaxExemptionReason(taxChildMap.getAsStringOrNull(isUBL ? "TaxExemptionReason" : "ExemptionReason"));
+ 					}
+ 					if (this.product.getTaxExemptionReasonCode() == null) {
+-						this.product.setTaxExemptionReasonCode(taxChildMap.getAsStringOrNull("ExemptionReasonCode"));
++						this.product.setTaxExemptionReasonCode(taxChildMap.getAsStringOrNull(isUBL ? "TaxExemptionReasonCode" : "ExemptionReasonCode"));
+ 					}
+ 					break;
+ 				}
+@@ -960,6 +989,16 @@
+ 		return this.lineSeller;
+ 	}
+ 
++	public Item setLineShipTo(TradeParty shipTo) {
++		this.lineShipTo = shipTo;
++		return this;
++	}
++
++	@Override
++	public TradeParty getLineShipTo() {
++		return this.lineShipTo;
++	}
++
+ 	/**
+ 	 * @deprecated use getDeliveryNoteReferencedDocument.getIssuerAssignedID
+ 	 */
+--- a/library/src/main/java/org/mustangproject/ZUGFeRD/IZUGFeRDExportableItem.java
++++ b/library/src/main/java/org/mustangproject/ZUGFeRD/IZUGFeRDExportableItem.java
+@@ -252,6 +252,10 @@
+ 		return null;
+ 	}
+ 
++	default TradeParty getLineShipTo() {
++		return null;
++	}
++
+ 	/**
+ 	 * get delivery note document ID (per Item - ZUGFeRD EXTENDED)
+ 	 * rsm:SupplyChainTradeTransaction/ram:IncludedSupplyChainTradeLineItem/ram:SpecifiedLineTradeDelivery/ram:DeliveryNoteReferencedDocument/IssuerAssignedID
+--- a/library/src/main/java/org/mustangproject/ZUGFeRD/ZUGFeRDInvoiceImporter.java
++++ b/library/src/main/java/org/mustangproject/ZUGFeRD/ZUGFeRDInvoiceImporter.java
+@@ -920,9 +920,8 @@
+ 						if (paymentMeansCode != null) {
+ 							bd.setPaymentMeansCode(paymentMeansCode);
+ 						}
+-						if (paymentMeansInformation != null) {
+-							bd.setPaymentMeansInformation(paymentMeansInformation);
+-						}
++						// optional (BT-82), null replaces the default text of the class
++						bd.setPaymentMeansInformation(paymentMeansInformation);
+ 						if (BIC != null) {
+ 							bd.setBIC(BIC);
+ 						}
+@@ -1049,7 +1048,7 @@
+ 			if (paymentMeansCode != null) {
+ 				d.setPaymentMeansCode(paymentMeansCode);
+ 			}
+-			if (paymentMeansInformation != null) {
++			if (paymentMeansNodes.getLength() == 0) { // CII only, the text is not read from UBL
+ 				d.setPaymentMeansInformation(paymentMeansInformation);
+ 			}
+ 			zpp.getSender().addDebitDetails(d);
+@@ -1134,7 +1133,8 @@
+ 		xpr = xpath.compile("//*[local-name()=\"IncludedSupplyChainTradeLineItem\"]|//*[local-name()=\"InvoiceLine\"]|//*[local-name()=\"CreditNoteLine\"]");
+ 		nodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
+ 
+-		xpr = xpath.compile("//*[local-name()=\"ApplicableHeaderTradeSettlement\"]/*[local-name()=\"ApplicableTradeTax\"]");
++		xpr = xpath.compile("//*[local-name()=\"ApplicableHeaderTradeSettlement\"]/*[local-name()=\"ApplicableTradeTax\"]"
++			+ "|/*[local-name()=\"Invoice\" or local-name()=\"CreditNote\"]/*[local-name()=\"TaxTotal\"]/*[local-name()=\"TaxSubtotal\"]/*[local-name()=\"TaxCategory\"]"); // CII and UBL
+ 		NodeList docTaxNodes = (NodeList) xpr.evaluate(getDocument(), XPathConstants.NODESET);
+ 
+ 		xpr = xpath.compile("//*[local-name() = 'ApplicableHeaderTradeSettlement']//*[local-name() = 'ApplicableTradeTax']//*[local-name() = 'TaxPointDate']//*[local-name() = 'DateString']");
+@@ -1163,6 +1163,11 @@
+ 					if (nl.item(j).getLocalName() != null && nl.item(j).getLocalName().equals("Name")) {
+ 						fa.setDescription(nl.item(j).getTextContent());
+ 					}
++				}
++				Node parent = attachmentNodes.item(i).getParentNode();
++				if ("Attachment".equals(parent.getLocalName())) {
++					// UBL: the description is a sibling of cac:Attachment, not of the binary object
++					new NodeMap(parent.getParentNode()).getNode("DocumentDescription").map(XMLTools::trimOrNull).filter(StringUtils::isNotBlank).ifPresent(fa::setDescription);
+ 				}
+ 				zpp.embedFileInXML(fa);
+ 				// filename = "Aufmass.png" mimeCode = "image/png"
+--- a/validator/src/main/java/org/mustangproject/validator/XMLValidator.java
++++ b/validator/src/main/java/org/mustangproject/validator/XMLValidator.java
+@@ -12,6 +12,7 @@
+ import java.text.ParseException;
+ import java.util.Arrays;
+ import java.util.Calendar;
++import java.util.HashMap;
+ import java.util.List;
+ 
+ import javax.xml.parsers.DocumentBuilder;
+@@ -454,8 +455,7 @@
+ 			} catch (final IrrecoverableValidationError er) {
+ 				throw er;
+ 			} catch (final Exception e) {
+-				final ValidationResultItem vri = new ValidationResultItem(ESeverity.exception, e.getMessage()).setSection(22)
+-					.setPart(EPart.fx);
++				final ValidationResultItem vri = new ValidationResultItem(ESeverity.exception, e.getMessage()).setSection(22).setPart(EPart.fx);
+ 				final StringWriter sw = new StringWriter();
+ 				final PrintWriter pw = new PrintWriter(sw);
+ 				e.printStackTrace(pw);
+@@ -548,7 +548,7 @@
+ 		}
+ 
+ 		// build a map of line ID to item for quick lookup
+-		java.util.HashMap<String, IZUGFeRDExportableItem> itemMap = new java.util.HashMap<>();
++		HashMap<String, IZUGFeRDExportableItem> itemMap = new HashMap<>();
+ 		for (IZUGFeRDExportableItem item : items) {
+ 			if (item.getId() != null) {
+ 				itemMap.put(item.getId(), item);

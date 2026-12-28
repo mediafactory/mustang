@@ -115,6 +115,7 @@ public class Main {
 				+ "                Additional parameters (optional - user will be prompted if not defined)\n"
 				+ "                [--source <filename>]: input PDF or XML file\n"
 				+ "                [--log-as-pdf]: save log output as pdf\n"
+				+ "                [--language <lang>]: set language of that pdf (en, fr or de, default: de)\n"
 				+ "        --action validateExpectInvalid  validate directory recursively expecting negative results \n"
 				+ "                [--no-notices]: refrain from reporting notices\n"
 				+ "                [--fail-on-warnings]: treat warnings as errors\n"
@@ -490,7 +491,7 @@ public class Main {
 					performUBL(sourceName, outName, profileID, customizationID);
 					optionsRecognized = true;
 				} else if (action != null && action.equals("validate")) {
-					optionsRecognized = performValidate(sourceName, noNotices, noArithmeticCheck, failOnWarnings, cmd.getOptionValue("logAppend"), LogAsPDF);
+					optionsRecognized = performValidate(sourceName, noNotices, noArithmeticCheck, failOnWarnings, cmd.getOptionValue("logAppend"), LogAsPDF, lang);
 				} else if (action != null && action.equals("validateExpectValid")) {
 					optionsRecognized = performValidateExpect(true, directoryName, excludedFilenames, failOnWarnings);
 				} else if (action != null && action.equals("validateExpectInvalid")) {
@@ -517,8 +518,15 @@ public class Main {
 
 	}
 
-	private static boolean performValidate(String sourceName, boolean noNotices, boolean noArithmeticCheck, boolean failOnWarnings, String logAppend, boolean createLogAsPDF) {
+	private static boolean performValidate(String sourceName, boolean noNotices, boolean noArithmeticCheck, boolean failOnWarnings, String logAppend, boolean createLogAsPDF, String lang) {
 		boolean optionsRecognized;
+		ValidationLogVisualizer.Language logLanguage = ValidationLogVisualizer.Language.DE;
+		if (createLogAsPDF && lang != null) {
+			if (!lang.matches("(?i)en|fr|de")) {
+				throw new IllegalArgumentException("Unknown language '" + lang + "', please use en, fr or de");
+			}
+			logLanguage = ValidationLogVisualizer.Language.valueOf(lang.toUpperCase(java.util.Locale.ROOT));
+		}
 		if (sourceName == null) {
 			sourceName = getFilenameFromUser("Source PDF or XML", "invoice.pdf", "pdf|xml", true, false);
 		}
@@ -543,7 +551,7 @@ public class Main {
 			ValidationLogVisualizer vlvi = new ValidationLogVisualizer();
 			String fileBasename = FilenameUtils.getBaseName(sourceName);
 
-			vlvi.toPDF(validationResultXML, fileBasename + "_result.pdf");
+			vlvi.toPDF(validationResultXML, fileBasename + "_result.pdf", logLanguage);
 		}
 		optionsRecognized = !zfv.hasOptionsError();
 		if (!zfv.wasCompletelyValid()) {
@@ -828,11 +836,15 @@ public class Main {
 					.setZUGFeRDVersion(zfIntVersion)
 					.setCreator(System.getProperty("user.name")).setProfile(zfConformanceLevelProfile);
 
-			if (format.equals("zf") && zfIntVersion == 1) {
-				// Only ZUGFeRD 1 has metadata of its own. Since ZUGFeRD 2.1, ZUGFeRD 2 uses the
-				// Factur-X conventions for the hybrid PDF: the file name factur-x.xml, the XMP
-				// prefix fx, its namespace and fx:Version 1.0 (Factur-X BR-HYBRID-04/05/08/10/13).
-				// The ZUGFeRD 2.0 conventions (zugferd-invoice.xml, prefix zf) are rejected today.
+			if (format.equals("zf")) {
+				if (zfIntVersion == 2) {
+					// Since ZUGFeRD 2.1, ZUGFeRD 2 uses the Factur-X conventions for the hybrid PDF
+					// (factur-x.xml, XMP prefix fx, fx:Version 1.0, Factur-X BR-HYBRID-04/05/08/10/13).
+					// --format zf --version 2 deliberately keeps the ZUGFeRD 2.0 conventions.
+					System.err.println("Warning: --format zf --version 2 creates a ZUGFeRD 2.0 file"
+						+ " (zugferd-invoice.xml)."
+						+ " For ZUGFeRD 2.x please use --format fx --version 1 (Factur-X 1.x).");
+				}
 				ze.disableFacturX();
 			}
 
