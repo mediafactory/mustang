@@ -1,11 +1,17 @@
 {
   "repository": "ZUGFeRD/mustangproject",
   "branch": "master",
-  "commit": "125f8b7f10d000bef845363378cbaa79d3df15b2",
-  "commit_date": "2026-12-18T13:38:00Z",
+  "commit": "f4732d202924158d6fbc2609c3becbb33132aa11",
+  "commit_date": "2026-12-27T21:05:13Z",
   "mustang_version": "2.27.1-SNAPSHOT",
-  "status": "ported",
-  "pending_java_changes": [],
+  "status": "port-pending",
+  "pending_java_changes": [
+    "Mustang-CLI/src/main/java/org/mustangproject/commandline/Main.java",
+    "library/src/main/java/org/mustangproject/Item.java",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/IZUGFeRDExportableItem.java",
+    "library/src/main/java/org/mustangproject/ZUGFeRD/ZUGFeRDInvoiceImporter.java",
+    "validator/src/main/java/org/mustangproject/validator/XMLValidator.java"
+  ],
   "artifacts": {
     "validator/src/main/resources/schema": "src/mustang_validator/resources/schema",
     "validator/src/main/resources/xslt": "src/mustang_validator/resources/xslt",
